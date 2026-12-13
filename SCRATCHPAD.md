@@ -36,3 +36,34 @@
 
 - Re-read docs/PRISM-Research-Plan.md from F:/Projects/PRISM. This checkout is the only active workspace.
 - Attempted git add -A from the project root. Git failed with permission denied on .git/index.lock before staging or committing. The working files remain in place.
+
+## Plain-language study and software scope
+
+- Added docs/PRISM-Plain-Language-Guide.md with the research question, possible findings, paper scope, and a proposed shared toolkit with Self and Guided editor modes.
+
+## Technical stack decision
+
+- Added docs/PRISM-Technical-Plan.md. Record plain Python orchestration, PyTorch and Transformers inference, free Colab for an authorized public-synthetic pilot, a local larger Qwen editor for the main study, and optional separately authorized hosted editor feasibility.
+- The reference implementation remains framework-independent. Third-party framework adapters are follow-on work. Verified public documentation and local source only. No model or API calls ran.
+
+## Decision tracking
+
+- Added decisions.md as the durable decision log and seeded ten decisions from the research protocol and technical plan. Linked the log and plan from README.md and recorded the maintenance convention in AGENTS.md.
+
+## Real-model pilot implementation
+
+- Project baseline is f16ffbf. Added the preflight CLI, the disposable Colab pilot notebook, and early rejection of frozen configs on pilot commands. A local development pilot without a schedule uses synthetic cases generated in memory.
+- The pilot boundary test failed before the change and passed afterward. Full unittest run found 15 tests, with 13 passing and two dependency-backed checks skipped. Mock smoke scored 2/2, both mock pilot arms ran, and all three real-pilot notebook code cells compiled.
+- No real model, CUDA inference, hosted API, or held-out task ran. The notebook needs a clean committed checkout, reviewed host dependencies, and both local snapshots with their checksum manifests.
+
+## Ollama Colab pilot
+
+- Added the loopback-only Ollama development adapter and notebooks/prism-ollama-colab.ipynb. The notebook starts a local server, provisions public Qwen tags, records digests and environment, and profiles both arms with in-memory disposable examples.
+- The CLI loopback test failed before implementation and passed afterward. It verifies that Guided calls the larger model only for the editor packet, observations include server token counts, and role swaps unload the former checkpoint.
+- No real Ollama server, model download, GPU inference, external API, Git push, or held-out experiment ran. Waiting for the repository URL before any push.
+
+## GitHub handoff
+
+- Destination supplied by Jatin is https://github.com/aceandro2812/PRISM.git with main as the branch. No origin was configured in the current checkout at the time of inspection.
+- Inspected tracked changes and untracked files. git diff --check completed. The explicit staging command failed on read-only .git/index.lock. A read-only remote query also failed to connect to GitHub on port 443.
+- No commit, remote configuration change, branch rename, or push occurred in this session. The local working tree remains in F:/Projects/PRISM at baseline f16ffbf with the pending implementation and docs.

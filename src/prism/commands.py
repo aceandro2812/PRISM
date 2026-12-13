@@ -6,6 +6,7 @@ import os
 import random
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
@@ -66,7 +67,7 @@ def trial_identity(config):
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
     backend = config["backend"]
-    if backend not in {"mock", "local"}:
+    if backend not in {"mock", "local", "ollama"}:
         raise ValueError("Unknown model backend")
     if backend == "local":
         if config.get("commit") != version:
@@ -142,7 +143,21 @@ def run_command(args):
         return
 
     config = read_object(args.config)
+    if args.command in {"pilot", "preflight"} and config["backend"] == "local":
+        if config.get("purpose") != "development":
+            raise ValueError("A local pilot requires a development configuration")
+    if config["backend"] == "ollama" and (
+        args.command != "pilot" or config.get("purpose") != "development" or "calibration" in config
+    ):
+        raise ValueError("Ollama is available for the disposable development pilot only")
     identity = trial_identity(config)
+    if args.command == "preflight":
+        if config["backend"] != "local":
+            raise ValueError("Model preflight requires a local backend")
+        from .local_backend import preflight
+
+        print(json.dumps({**identity, **preflight(config["models"])}))
+        return
     if args.command == "evaluate":
         if config["backend"] == "local" and config.get("purpose") != "frozen":
             raise ValueError("Evaluation requires a frozen local configuration")
@@ -182,41 +197,69 @@ def run_command(args):
         write_object(args.output, result)
         return
 
-    batches, gold = calibration_data(config)
-    target, editor = backends(config, args.arm)
     if args.command == "pilot":
-        if config["backend"] == "local" and config.get("purpose") != "development":
-            raise ValueError("A local pilot requires a development configuration")
-        start = perf_counter()
-        diagnostic = batches[0]["calibration"]
-        validation = batches[0]["validation"]
-        from .runtime import Generation
-
-        def measured(model, prompt):
-            result = model(prompt)
-            return Generation(result) if isinstance(result, str) else result
-
-        calls = [measured(target, action_prompt(case, BASE)) for case in diagnostic]
-        proposal = measured(editor, editor_packet(diagnostic, [call.output for call in calls], BASE))
-        calls.append(proposal)
-        # Profile the validation work a valid proposal would trigger.
-        calls.extend(measured(target, action_prompt(case, BASE)) for _ in range(2) for case in validation)
-        print(json.dumps({
-            "backend": identity["backend"], "arm": args.arm, "elapsed_seconds": perf_counter() - start,
-            "logical_calls": len(calls),
-            "generations": [
-                {key: value for key, value in asdict(call).items() if key != "output"} for call in calls
-            ],
-        }))
+        batches, _ = (
+            calibration_data(config)
+            if config["backend"] == "mock" or "calibration" in config
+            else development_streams(1)
+        )
+        profile_pilot(config, args.arm, batches[0], identity)
         return
 
+    target, editor = backends(config, args.arm)
     if config["backend"] == "local" and config.get("purpose") != "frozen":
         raise ValueError("Calibration requires a frozen local configuration")
     if Path(args.lock).exists():
         raise ValueError("Policy lock must be a fresh file")
+    batches, gold = calibration_data(config)
     outcome = calibrate(
         batches, gold.__getitem__, target, editor, args.journal,
         {**identity, "arm": args.arm}, seconds=config["seconds_per_arm"],
         patience=config.get("patience", 2), resume=args.resume,
     )
     write_object(args.lock, seal(args.arm, identity, outcome))
+
+
+def profile_pilot(config, arm, batch, identity):
+    from .runtime import Generation
+
+    def measured(model, prompt):
+        result = model(prompt)
+        return Generation(result) if isinstance(result, str) else result
+
+    with ExitStack() as cleanup:
+        server_version = None
+        if config["backend"] == "ollama":
+            from .ollama_backend import OllamaBackend
+
+            backend = OllamaBackend(config["models"], config["seed"])
+            cleanup.callback(backend.close)
+            server_version = backend.version
+
+            def target(prompt):
+                return backend.generate("target", prompt)
+
+            def editor(packet):
+                return backend.generate("target" if arm == "self" else "guided", packet)
+        else:
+            target, editor = backends(config, arm)
+
+        start = perf_counter()
+        diagnostic = batch["calibration"]
+        validation = batch["validation"]
+        calls = [measured(target, action_prompt(case, BASE)) for case in diagnostic]
+        calls.append(measured(editor, editor_packet(diagnostic, [call.output for call in calls], BASE)))
+        # Profile the validation work a valid proposal would trigger.
+        calls.extend(measured(target, action_prompt(case, BASE)) for _ in range(2) for case in validation)
+        elapsed = perf_counter() - start
+
+    generations = [
+        {key: value for key, value in asdict(call).items() if key != "output"} for call in calls
+    ]
+    if server_version is not None:
+        for result in generations:
+            result["cache_hit"] = None
+    print(json.dumps({
+        **identity, "arm": arm, "elapsed_seconds": elapsed,
+        "server_version": server_version, "logical_calls": len(calls), "generations": generations,
+    }))

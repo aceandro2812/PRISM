@@ -16,3 +16,6 @@ Jatin assigned a single implementation owner for subsequent work.
   calls, publish, or merge.
 - Use small test-first changes. Report exactly what ran. Update SCRATCHPAD.md
   with the current commit, checks, pending work and genuine blockers each turn.
+
+Record durable technical decisions in decisions.md. Update the technical plan
+when a decision changes architecture, compute, model routing or portability.

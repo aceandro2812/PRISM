@@ -3,6 +3,7 @@
 import gc
 import hashlib
 import json
+import platform
 import re
 import time
 from pathlib import Path
@@ -23,6 +24,55 @@ def verify_snapshot(path, manifest_path, expected_digest):
         with item.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected[relative]:
                 raise ValueError("Checkpoint snapshot file digest mismatch")
+
+
+def snapshot_path(model):
+    revision = model["revision"]
+    path = Path(model["path"]).resolve(strict=True)
+    if not re.fullmatch("[a-f0-9]{40}", revision) or path.name != revision or not path.is_dir():
+        raise ValueError("Use a local snapshot directory named for its full checkpoint revision")
+    return path
+
+
+def preflight(settings):
+    """Verify the two snapshots and report the inference environment without loading weights."""
+    from importlib.metadata import version
+
+    import torch
+
+    device = torch.device(settings["device"])
+    if device.type == "cuda":
+        if not torch.cuda.is_available() or (
+            device.index is not None and device.index >= torch.cuda.device_count()
+        ):
+            raise ValueError("Configured CUDA device is unavailable")
+    elif device.type != "cpu":
+        raise ValueError("The pilot supports CPU and CUDA devices")
+    dtype = getattr(torch, settings["dtype"], None)
+    if not isinstance(dtype, torch.dtype) or not dtype.is_floating_point:
+        raise ValueError("Use a floating-point Torch dtype")
+    for field in (
+        "target_context_tokens", "editor_context_tokens", "target_max_new_tokens", "editor_max_new_tokens",
+    ):
+        if type(settings[field]) is not int or settings[field] < 1:
+            raise ValueError(f"{field} must be a positive integer")
+    if settings["target"]["revision"] == settings["guided"]["revision"]:
+        raise ValueError("Self and Guided require distinct frozen checkpoint revisions")
+    versions = {package: version(package) for package in ("torch", "transformers", "safetensors")}
+    for role in ("target", "guided"):
+        model = settings[role]
+        path = snapshot_path(model)
+        if not any(path.glob("*.safetensors")):
+            raise ValueError(f"{role} snapshot has no safetensors weights")
+        verify_snapshot(path, model["sha256_manifest"], model["sha256_manifest_sha256"])
+    return {
+        "python": platform.python_version(),
+        "packages": versions,
+        "device": str(device),
+        "dtype": settings["dtype"],
+        "cuda_build": torch.version.cuda,
+        "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+    }
 
 
 class LocalBackend:
@@ -48,10 +98,7 @@ class LocalBackend:
                     torch.cuda.empty_cache()
                 swap_seconds = time.perf_counter() - start
             model = self.settings[role]
-            revision = model["revision"]
-            path = Path(model["path"]).resolve(strict=True)
-            if not re.fullmatch("[a-f0-9]{40}", revision) or path.name != revision:
-                raise ValueError("Use a local snapshot directory named for its full checkpoint revision")
+            path = snapshot_path(model)
             start = time.perf_counter()
             if role not in self.verified:
                 verify_snapshot(path, model["sha256_manifest"], model["sha256_manifest_sha256"])

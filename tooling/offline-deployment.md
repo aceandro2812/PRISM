@@ -1,7 +1,7 @@
 # Manual local deployment
 
 This workflow requires a reviewed local environment and immutable model
-snapshots. It has not been exercised with real checkpoints. Use the notebook
+snapshots. It has not been exercised with real checkpoints. Use the mock notebook
 for synthetic mock checks only. Keep sealed material on the authorized
 evaluation machine.
 
@@ -22,7 +22,9 @@ evaluation machine.
    timing or memory requires a smaller pair, make the choice before freeze.
 3. Prepare disposable calibration-shaped and validation-shaped batches for a
    development config. Run `pilot` for both arms on the chosen device. The
-   pilot profiles equivalent validation work with Base to budget a full
+   pilot uses disposable examples generated in memory when its development config
+   omits the calibration schedule. Use the real-model pilot notebook for this path.
+   The pilot profiles equivalent validation work with Base to budget a full
    round even when the editor proposal is invalid. Reserve test time before
    choosing the common calibration ceiling.
 4. Freeze the commit, run order, complete config, model/environment manifests,
@@ -55,6 +57,7 @@ hash.
 Run from the repository root with the venv active and `PYTHONPATH=src`.
 
 ```sh
+python -m prism preflight --config /local/development.json
 python -m prism pilot --config /local/development.json --arm self
 python -m prism pilot --config /local/development.json --arm guided
 python -m prism calibrate --config /local/frozen.json --arm self --journal /local/self.jsonl --lock /local/self.lock.json

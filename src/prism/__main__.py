@@ -18,6 +18,8 @@ def main(argv=None):
     validation = commands.add_parser("validate")
     validation.add_argument("--public", type=Path, required=True)
     validation.add_argument("--private", type=Path)
+    preflight = commands.add_parser("preflight")
+    preflight.add_argument("--config", type=Path, required=True)
     smoke = commands.add_parser("smoke")
     smoke.add_argument("--backend", choices=["mock"], required=True)
     for name in ("pilot", "calibrate", "evaluate"):
