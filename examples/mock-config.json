@@ -1,0 +1,7 @@
+{
+  "backend": "mock",
+  "experiment_id": "prism-mock-development",
+  "seed": 20261213,
+  "rounds": 4,
+  "seconds_per_arm": 60
+}

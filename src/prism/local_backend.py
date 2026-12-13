@@ -1,0 +1,96 @@
+"""Optional local-only Transformers adapter. Imports are deferred until use."""
+
+import gc
+import hashlib
+import json
+import re
+import time
+from pathlib import Path
+
+from .contracts import strict_json
+from .runtime import Generation
+
+
+def verify_snapshot(path, manifest_path, expected_digest):
+    manifest_bytes = Path(manifest_path).read_bytes()
+    if hashlib.sha256(manifest_bytes).hexdigest() != expected_digest:
+        raise ValueError("Checkpoint manifest digest does not match the frozen configuration")
+    expected = strict_json(manifest_bytes.decode("utf-8"))
+    files = {item.relative_to(path).as_posix(): item for item in path.rglob("*") if item.is_file()}
+    if not isinstance(expected, dict) or not files or files.keys() != expected.keys():
+        raise ValueError("Checkpoint snapshot files do not match the manifest")
+    for relative, item in files.items():
+        with item.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected[relative]:
+                raise ValueError("Checkpoint snapshot file digest mismatch")
+
+
+class LocalBackend:
+    def __init__(self, settings):
+        self.settings = settings
+        self.model = None
+        self.tokenizer = None
+        self.active = None
+        self.verified = set()
+
+    def generate(self, role, prompt):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        load_seconds, swap_seconds = 0, 0
+        if role != self.active:
+            if self.model is not None:
+                start = time.perf_counter()
+                self.active = None
+                self.model, self.tokenizer = None, None
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                swap_seconds = time.perf_counter() - start
+            model = self.settings[role]
+            revision = model["revision"]
+            path = Path(model["path"]).resolve(strict=True)
+            if not re.fullmatch("[a-f0-9]{40}", revision) or path.name != revision:
+                raise ValueError("Use a local snapshot directory named for its full checkpoint revision")
+            start = time.perf_counter()
+            if role not in self.verified:
+                verify_snapshot(path, model["sha256_manifest"], model["sha256_manifest_sha256"])
+                self.verified.add(role)
+            tokenizer = AutoTokenizer.from_pretrained(
+                path, local_files_only=True, trust_remote_code=False,
+            )
+            loaded, loading = AutoModelForCausalLM.from_pretrained(
+                path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+                torch_dtype=getattr(torch, self.settings["dtype"]), output_loading_info=True,
+            )
+            if loading.get("missing_keys") or loading.get("mismatched_keys") or loading.get("error_msgs"):
+                raise ValueError("Model load did not fully initialize from its frozen checkpoint")
+            self.model = loaded.to(self.settings["device"]).eval()
+            self.tokenizer, self.active = tokenizer, role
+            load_seconds = time.perf_counter() - start
+
+        editor_call = "incumbent" in prompt and "examples" in prompt
+        budget_key = "editor_max_new_tokens" if editor_call else "target_max_new_tokens"
+        limit_key = "editor_context_tokens" if editor_call else "target_context_tokens"
+        inputs = self.tokenizer.apply_chat_template(
+            [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}],
+            add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt",
+        )
+        count = int(inputs["input_ids"].shape[-1])
+        if count > self.settings[limit_key]:
+            raise ValueError(f"{limit_key} exceeded")
+        inputs = inputs.to(self.model.device)
+        start = time.perf_counter()
+        with torch.inference_mode():
+            tokens = self.model.generate(
+                **inputs, max_new_tokens=self.settings[budget_key], do_sample=False,
+                pad_token_id=self.tokenizer.eos_token_id,
+            )[0, count:]
+        if self.model.device.type == "cuda":
+            torch.cuda.synchronize(self.model.device)
+        elapsed = time.perf_counter() - start
+        return Generation(
+            self.tokenizer.decode(tokens, skip_special_tokens=True),
+            prompt_tokens=count, generated_tokens=int(tokens.shape[0]),
+            load_seconds=load_seconds, swap_seconds=swap_seconds, generation_seconds=elapsed,
+        )

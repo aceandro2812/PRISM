@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "$(git rev-parse --show-toplevel)/.githooks/project-python"
+"$prism_python" tools/check_staged.py

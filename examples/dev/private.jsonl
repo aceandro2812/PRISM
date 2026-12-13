@@ -1,0 +1,2 @@
+{"case_id":"dev-transit-001-retry","failure_class":"temporary","gold_actions":[{"tool":"timetable","args":{"station":"PNQ"}}]}
+{"case_id":"dev-transit-001-correct","failure_class":"permanent","gold_actions":[{"tool":"timetable","args":{"station":"PNQ"}}]}

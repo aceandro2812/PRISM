@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "$(git rev-parse --show-toplevel)/.githooks/project-python"
+"$prism_python" -m pytest -q
+"$prism_python" -m prism smoke --backend mock

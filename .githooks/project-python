@@ -1,0 +1,10 @@
+cd "$(git rev-parse --show-toplevel)"
+export PYTHONPATH="$PWD/src"
+if [ -x .venv/bin/python ]; then
+    prism_python=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+    prism_python=.venv/Scripts/python.exe
+else
+    echo "Create the locked .venv using tooling/README.md." >&2
+    exit 1
+fi

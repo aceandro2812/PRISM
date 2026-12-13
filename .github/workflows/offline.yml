@@ -1,0 +1,25 @@
+name: Offline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Provision locked tooling
+        run: |
+          python -m pip download --dest wheelhouse --only-binary=:all: -r requirements-dev.lock
+          python -m pip install --no-index --find-links wheelhouse --no-deps -r requirements-dev.lock
+          python -m pip check
+      - name: Run offline checks
+        run: |
+          git show --format= --check HEAD
+          python tools/check_staged.py --committed
+          python -m pytest -q
+          python -m prism smoke --backend mock
